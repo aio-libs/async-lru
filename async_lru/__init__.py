@@ -4,7 +4,6 @@ import inspect
 import random
 import sys
 import warnings
-from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Hashable
 from functools import _CacheInfo, _make_key, partial, partialmethod
 from typing import Any, Generic, Self, TypedDict, TypeVar, cast, final, overload
@@ -127,7 +126,7 @@ class _LRUCacheWrapper(Generic[_R]):
         self.__ttl = ttl
         self.__jitter = jitter
         self.__key = key
-        self.__cache: OrderedDict[Hashable, _CacheItem[_R]] = OrderedDict()
+        self.__cache: dict[Hashable, _CacheItem[_R]] = {}
         self.__closed = False
         self.__hits = 0
         self.__misses = 0
@@ -231,7 +230,8 @@ class _LRUCacheWrapper(Generic[_R]):
 
     def _cache_hit(self, key: Hashable) -> None:
         self.__hits += 1
-        self.__cache.move_to_end(key)
+        cache_item = self.__cache.pop(key)
+        self.__cache[key] = cache_item
 
     def _cache_miss(self, key: Hashable) -> None:
         self.__misses += 1
@@ -308,7 +308,8 @@ class _LRUCacheWrapper(Generic[_R]):
         self.__cache[key] = cache_item
 
         if self.__maxsize is not None and len(self.__cache) > self.__maxsize:
-            dropped_key, dropped_cache_item = self.__cache.popitem(last=False)
+            oldest_key = next(iter(self.__cache))
+            dropped_cache_item = self.__cache.pop(oldest_key)
             dropped_cache_item.cancel()
 
         self._cache_miss(key)
