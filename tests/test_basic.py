@@ -1,8 +1,10 @@
 import asyncio
 import inspect
 import sys
-from collections.abc import Callable
-from functools import _CacheInfo, partial
+import weakref
+from collections.abc import Callable, Coroutine
+from functools import _CacheInfo, partial, wraps
+from typing import Any
 
 import pytest
 
@@ -217,6 +219,62 @@ async def test_alru_cache_classmethod() -> None:
     )
 
 
+async def test_alru_cache_method_is_coroutine_function() -> None:
+    class A:
+        @alru_cache
+        async def coro(self, val: int) -> int:
+            return val
+
+        @classmethod
+        @alru_cache
+        async def cls_coro(cls, val: int) -> int:
+            return val
+
+    if sys.version_info >= (3, 12):
+        assert inspect.iscoroutinefunction(A().coro)
+        assert inspect.iscoroutinefunction(A.cls_coro)
+    if sys.version_info < (3, 14):
+        assert asyncio.iscoroutinefunction(A().coro)
+        assert asyncio.iscoroutinefunction(A.cls_coro)
+    assert await A().coro(1) == 1
+    assert await A.cls_coro(2) == 2
+
+
+async def test_alru_cache_functools_wraps_is_coroutine_function() -> None:
+    @alru_cache
+    async def coro(val: int) -> int:
+        return val
+
+    @wraps(coro)
+    def wrapper(val: int) -> Coroutine[Any, Any, int]:
+        return coro(val)
+
+    if sys.version_info >= (3, 12):
+        assert inspect.iscoroutinefunction(wrapper)
+    if sys.version_info < (3, 14):
+        assert asyncio.iscoroutinefunction(wrapper)
+    assert await wrapper(1) == 1
+
+
+async def test_alru_cache_method_functools_wraps_is_coroutine_function() -> None:
+    class A:
+        @alru_cache
+        async def coro(self, val: int) -> int:
+            return val
+
+    method = A().coro
+
+    @wraps(method)
+    def wrapper(val: int) -> Coroutine[Any, Any, int]:
+        return method(val)
+
+    if sys.version_info >= (3, 12):
+        assert inspect.iscoroutinefunction(wrapper)
+    if sys.version_info < (3, 14):
+        assert asyncio.iscoroutinefunction(wrapper)
+    assert await wrapper(1) == 1
+
+
 async def test_invalidate_cache_for_method() -> None:
     class A:
         @alru_cache
@@ -231,3 +289,23 @@ async def test_invalidate_cache_for_method() -> None:
     a.coro.cache_invalidate(42)
 
     assert a.coro.cache_info() == _CacheInfo(0, 1, 128, 0)
+
+
+async def test_alru_cache_weakref() -> None:
+    @alru_cache
+    async def coro(val: int) -> int:
+        return val
+
+    assert weakref.ref(coro)() is coro
+    assert await coro(1) == 1
+
+
+async def test_alru_cache_method_weakref() -> None:
+    class A:
+        @alru_cache
+        async def coro(self, val: int) -> int:
+            return val
+
+    method = A().coro
+    assert weakref.ref(method)() is method
+    assert await method(1) == 1

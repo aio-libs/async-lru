@@ -7,19 +7,14 @@ import warnings
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Hashable
 from functools import _CacheInfo, _make_key, partial, partialmethod
-from typing import Any, Generic, TypedDict, TypeVar, cast, final, overload
+from typing import Any, Generic, Self, TypedDict, TypeVar, cast, final, overload
 
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:
-    from typing_extensions import Self
 
 if sys.version_info < (3, 14):
     from asyncio.coroutines import _is_coroutine  # type: ignore[attr-defined]
 
 
-__version__ = "2.3.0"
+__version__ = "2.4.0"
 
 __all__ = ("AlruCacheLoopResetWarning", "alru_cache")
 
@@ -58,6 +53,9 @@ class _CacheItem(Generic[_R]):
 
 @final
 class _LRUCacheWrapper(Generic[_R]):
+    # No slots for _is_coroutine and _is_coroutine_marker: they must live in
+    # __dict__, which _LRUCacheWrapperInstanceMethod and functools.wraps()
+    # copy, so that wrappers of a cached function are coroutine functions too.
     __slots__ = (
         "__wrapped__",
         "__maxsize",
@@ -71,9 +69,8 @@ class _LRUCacheWrapper(Generic[_R]):
         "__misses",
         "__first_loop",
         "__warned_loop_reset",
-        "_is_coroutine",
-        "_is_coroutine_marker",
         "__dict__",
+        "__weakref__",
     )
 
     def __init__(
@@ -329,9 +326,10 @@ class _LRUCacheWrapper(Generic[_R]):
 
 @final
 class _LRUCacheWrapperInstanceMethod(Generic[_R, _T]):
+    # No slot for _is_coroutine, see _LRUCacheWrapper.
     __slots__ = (
         "__dict__",
-        "_is_coroutine",
+        "__weakref__",
         "__wrapped__",
         "__instance",
         "__wrapper",
