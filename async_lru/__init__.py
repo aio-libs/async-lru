@@ -52,8 +52,6 @@ class _CacheItem(Generic[_R]):
             self.later_call = None
 
     def cancel_task(self) -> None:
-        if self.task.done():
-            return
         # Repeated cancellation can interrupt asynchronous finally cleanup.
         # uncancel() can clear the request and resume work.
         if self.cancel_requested and self.task.cancelling():

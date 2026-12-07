@@ -1,5 +1,6 @@
 import asyncio
 import gc
+import sys
 import weakref
 from collections.abc import Callable
 
@@ -123,7 +124,7 @@ async def test_cache_close_detached_task(removal: str, wait: bool) -> None:
     finally:
         release.set()
         await asyncio.gather(caller, return_exceptions=True)
-        if close is not None:
+        if close is not None:  # pragma: no branch
             await close
         await coro.cache_close()
 
@@ -148,7 +149,7 @@ async def test_cache_close_during_cancelled_task_cleanup(
             cleanup_started.set()
             try:
                 await release_cleanup.wait()
-            except asyncio.CancelledError:
+            except asyncio.CancelledError:  # pragma: no cover
                 cleanup_interrupted.set()
                 raise
             cleanup_finished.set()
@@ -253,6 +254,10 @@ async def test_cache_close_after_task_uncancel(cancel_source: str, wait: bool) -
         await coro.cache_close()
 
 
+@pytest.mark.skipif(
+    sys.implementation.name == "pypy",
+    reason="PyPy's garbage collector does not free the result right away",
+)
 async def test_completed_uncached_call_releases_result() -> None:
     class Result:
         pass
