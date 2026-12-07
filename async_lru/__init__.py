@@ -7,19 +7,14 @@ import warnings
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Hashable
 from functools import _CacheInfo, _make_key, partial, partialmethod
-from typing import Any, Generic, TypedDict, TypeVar, cast, final, overload
+from typing import Any, Generic, Self, TypedDict, TypeVar, cast, final, overload
 
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:
-    from typing_extensions import Self
 
 if sys.version_info < (3, 14):
     from asyncio.coroutines import _is_coroutine  # type: ignore[attr-defined]
 
 
-__version__ = "2.3.0"
+__version__ = "2.4.0"
 
 __all__ = ("AlruCacheLoopResetWarning", "alru_cache")
 
@@ -58,8 +53,9 @@ class _CacheItem(Generic[_R]):
 
 @final
 class _LRUCacheWrapper(Generic[_R]):
-    # No slot for _is_coroutine_marker: inspect.markcoroutinefunction() must
-    # store it in __dict__, which _LRUCacheWrapperInstanceMethod copies.
+    # No slots for _is_coroutine and _is_coroutine_marker: they must live in
+    # __dict__, which _LRUCacheWrapperInstanceMethod and functools.wraps()
+    # copy, so that wrappers of a cached function are coroutine functions too.
     __slots__ = (
         "__wrapped__",
         "__maxsize",
@@ -73,7 +69,6 @@ class _LRUCacheWrapper(Generic[_R]):
         "__misses",
         "__first_loop",
         "__warned_loop_reset",
-        "_is_coroutine",
         "__dict__",
         "__weakref__",
     )
@@ -242,6 +237,10 @@ class _LRUCacheWrapper(Generic[_R]):
         self.__misses += 1
 
     def _task_done_callback(self, key: Hashable, task: "asyncio.Task[_R]") -> None:
+        cache_item = self.__cache.get(key)
+        if cache_item is None or cache_item.task is not task:
+            return
+
         # We must use the private attribute instead of `exception()`
         # so asyncio does not set `task.__log_traceback = False` on
         # the false assumption that the caller read the task Exception
@@ -249,8 +248,7 @@ class _LRUCacheWrapper(Generic[_R]):
             self.__cache.pop(key, None)
             return
 
-        cache_item = self.__cache.get(key)
-        if self.__ttl is not None and cache_item is not None:
+        if self.__ttl is not None:
             effective_ttl = self.__ttl
             if self.__jitter is not None:
                 effective_ttl += random.uniform(0, self.__jitter)
@@ -272,7 +270,8 @@ class _LRUCacheWrapper(Generic[_R]):
             if cache_item.waiters == 1 and not task.done():
                 cache_item.cancel()  # Cancel TTL expiration
                 task.cancel()  # Cancel the running coroutine
-                self.__cache.pop(key, None)  # Remove from cache
+                if self.__cache.get(key) is cache_item:
+                    self.__cache.pop(key, None)  # Remove from cache
             raise
         finally:
             # Each logical waiter decrements waiters on exit (normal or cancelled).
@@ -327,10 +326,10 @@ class _LRUCacheWrapper(Generic[_R]):
 
 @final
 class _LRUCacheWrapperInstanceMethod(Generic[_R, _T]):
+    # No slot for _is_coroutine, see _LRUCacheWrapper.
     __slots__ = (
         "__dict__",
         "__weakref__",
-        "_is_coroutine",
         "__wrapped__",
         "__instance",
         "__wrapper",
