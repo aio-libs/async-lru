@@ -55,10 +55,8 @@ class _CacheItem(Generic[_R]):
         if self.task.done():
             return
         # Repeated cancellation can interrupt asynchronous finally cleanup.
-        # On Python 3.11+, uncancel() can clear the request and resume work.
-        if self.cancel_requested and (
-            sys.version_info < (3, 11) or self.task.cancelling()
-        ):
+        # uncancel() can clear the request and resume work.
+        if self.cancel_requested and self.task.cancelling():
             return
         self.cancel_requested = True
         self.task.cancel()

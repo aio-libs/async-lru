@@ -1,6 +1,5 @@
 import asyncio
 import gc
-import sys
 import weakref
 from collections.abc import Callable
 
@@ -188,9 +187,6 @@ async def test_cache_close_during_cancelled_task_cleanup(
 @pytest.mark.parametrize("cancel_source", ("caller", "close"))
 @pytest.mark.parametrize("wait", (False, True))
 async def test_cache_close_after_task_uncancel(cancel_source: str, wait: bool) -> None:
-    if sys.version_info < (3, 11):
-        pytest.skip("Task.uncancel() requires Python 3.11")
-
     started = asyncio.Event()
     resumed = asyncio.Event()
     release = asyncio.Event()
