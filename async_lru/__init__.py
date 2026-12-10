@@ -306,14 +306,19 @@ class _LRUCacheWrapper(Generic[_R]):
             key = _make_key(fn_args, fn_kwargs, self.__typed)
         cache_item = self.__cache.get(key)
         if cache_item is not None:
-            self._cache_hit(key)
             if not cache_item.task.done():
+                self._cache_hit(key)
                 # Each logical waiter increments waiters on entry.
                 cache_item.waiters += 1
                 return await self._shield_and_handle_cancelled_error(cache_item, key)
 
-            # If the task is already done, just return the result.
-            return cache_item.task.result()
+            if not cache_item.task.cancelled():
+                # The task is already done, just return the result.
+                self._cache_hit(key)
+                return cache_item.task.result()
+
+            # Cancelled from outside before the done-callback removed the entry.
+            del self.__cache[key]
 
         cache_item = self.__evicted.get(key)
         if cache_item is not None:

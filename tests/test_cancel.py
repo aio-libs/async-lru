@@ -175,3 +175,42 @@ async def test_cancelled_computation_cannot_remove_replacement(evict: bool) -> N
     assert await coro(1) == 1
     assert calls == (3 if evict else 2)
     assert coro.cache_parameters()["tasks"] == 0
+
+
+async def test_call_after_external_cancel_before_done_callback_is_a_miss() -> None:
+    calls = 0
+    never = asyncio.Event()
+
+    @alru_cache
+    async def coro(val: int) -> str:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await never.wait()
+        return "new"
+
+    first = asyncio.create_task(coro(1))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)  # let the wrapped function start
+    assert calls == 1
+    (inner,) = asyncio.all_tasks() - {asyncio.current_task(), first}
+    inner.cancel()
+
+    # The step finishing `inner` is queued before this caller's first step, so
+    # the caller runs after `inner` is done but before its done-callback.
+    caller = asyncio.create_task(coro(1))
+    probe: list[bool] = []
+    asyncio.get_running_loop().call_soon(lambda: probe.append(inner.done()))
+    await asyncio.sleep(0)
+    assert probe == [True]
+
+    assert await caller == "new"
+    assert calls == 2
+    assert coro.cache_info().hits == 0
+    assert coro.cache_info().misses == 2
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    # The old task's done-callback must leave the new entry alone.
+    assert coro.cache_contains(1)
+    assert await coro(1) == "new"
+    assert calls == 2
