@@ -5,6 +5,24 @@ CHANGES
 .. towncrier release notes start
 
 
+2.5.0 (2026-12-07)
+==================
+
+- Dropped support for Python 3.10 and added support for Python 3.15.
+- Fixed a call that was invalidated, cleared or evicted while still running removing
+  the cache entry that replaced it, or starting that entry's TTL early.
+- Fixed ``cache_close()`` not cancelling or awaiting calls that were removed from the
+  cache while still running. ``cache_parameters()["tasks"]`` now counts these calls too.
+- ``cache_close()`` and cancelling the last waiter now cancel a running call at most
+  once, so cleanup in its ``finally`` block is not interrupted. A call that catches
+  ``CancelledError`` and keeps running without ``Task.uncancel()`` is no longer
+  cancelled again by a later ``cache_close()``.
+- Fixed ``asyncio.iscoroutinefunction()`` returning ``False`` on Python 3.11 for a
+  function that wraps a cached function or method with ``functools.wraps()``.
+- Updated the README to describe the auto-reset on event loop change, which replaced
+  the ``RuntimeError`` in 2.3.0.
+
+
 2.4.0 (2026-10-11)
 ==================
 
