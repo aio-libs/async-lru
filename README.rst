@@ -150,19 +150,23 @@ computation.
 Limitations
 -----------
 
-**Event Loop Affinity**: ``alru_cache`` enforces that a cache instance is used with only
-one event loop. If you attempt to use a cached function from a different event loop than
-where it was first called, a ``RuntimeError`` will be raised:
+**Event Loop Affinity**: a cache instance is bound to the event loop that first uses it.
+If it is later called from a different event loop, it clears its entries and hit/miss
+statistics, rebinds to the new loop, and emits ``AlruCacheLoopResetWarning`` once per
+instance.
 
-.. code-block:: text
+Applications that use a single event loop never see this. Test suites that run each test
+in a new loop can silence the warning:
 
-    RuntimeError: alru_cache is not safe to use across event loops: this cache
-    instance was first used with a different event loop.
-    Use separate cache instances per event loop.
+.. code-block:: python
 
-For typical asyncio applications using a single event loop, this is automatic and requires
-no configuration. If your application uses multiple event loops, create separate cache
-instances per loop:
+    import pytest
+
+    @pytest.mark.filterwarnings("ignore::async_lru.AlruCacheLoopResetWarning")
+    async def test_my_cached_function():
+        ...
+
+If you prefer separate cache instances per loop, these patterns still work:
 
 .. code-block:: python
 
