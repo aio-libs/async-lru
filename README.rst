@@ -89,6 +89,10 @@ you can add ``jitter`` to randomize the TTL for each entry:
 With ``ttl=3600, jitter=1800``, each cache entry will have a random TTL
 between 3600 and 5400 seconds, spreading out invalidations over time.
 
+Use ``func.cache_parameters()`` to inspect the configured ``ttl`` and
+``jitter`` in seconds. Either value is ``None`` when unset. These are the
+configured values before any per-entry randomization.
+
 
 The library supports explicit invalidation for specific function call by
 `cache_invalidate()`:

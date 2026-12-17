@@ -171,6 +171,8 @@ async def test_alru_cache_parameters() -> None:
         maxsize=128,
         tasks=0,
         closed=False,
+        ttl=None,
+        jitter=None,
     )
 
     await coro(1)
@@ -179,7 +181,22 @@ async def test_alru_cache_parameters() -> None:
         maxsize=128,
         tasks=0,
         closed=False,
+        ttl=None,
+        jitter=None,
     )
+
+
+@pytest.mark.parametrize(("ttl", "jitter"), [(5.0, None), (5.0, 0.0), (5.0, 1.5)])
+async def test_alru_cache_expiration_parameters(
+    ttl: float, jitter: float | None
+) -> None:
+    @alru_cache(ttl=ttl, jitter=jitter)
+    async def coro() -> None:
+        pass
+
+    parameters = coro.cache_parameters()
+    assert parameters["ttl"] == ttl
+    assert parameters["jitter"] == jitter
 
 
 async def test_alru_cache_method() -> None:
@@ -198,6 +215,8 @@ async def test_alru_cache_method() -> None:
         maxsize=128,
         tasks=0,
         closed=False,
+        ttl=None,
+        jitter=None,
     )
 
 
@@ -216,6 +235,8 @@ async def test_alru_cache_classmethod() -> None:
         maxsize=128,
         tasks=0,
         closed=False,
+        ttl=None,
+        jitter=None,
     )
 
 
