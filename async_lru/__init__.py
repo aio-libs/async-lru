@@ -36,6 +36,8 @@ class _CacheParameters(TypedDict):
     maxsize: int | None
     tasks: int
     closed: bool
+    ttl: float | None
+    jitter: float | None
 
 
 @final
@@ -231,6 +233,8 @@ class _LRUCacheWrapper(Generic[_R]):
             typed=self.__typed,
             tasks=len(self.__tasks),
             closed=self.__closed,
+            ttl=self.__ttl,
+            jitter=self.__jitter,
         )
 
     def _cache_hit(self, key: Hashable) -> None:
