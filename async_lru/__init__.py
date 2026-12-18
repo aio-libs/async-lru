@@ -215,7 +215,8 @@ class _LRUCacheWrapper(Generic[_R]):
             for task in tasks:
                 self.__pending_tasks[task].cancel_task()
 
-        await asyncio.gather(*tasks, return_exceptions=True)
+        # Cancelling a close waiter must not cancel the shared work.
+        await asyncio.shield(asyncio.gather(*tasks, return_exceptions=True))
 
     def cache_info(self) -> _CacheInfo:
         return _CacheInfo(

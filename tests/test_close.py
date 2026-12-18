@@ -47,6 +47,38 @@ async def test_cache_close(check_lru: Callable[..., None]) -> None:
     await coro.cache_close()
 
 
+async def test_cancelled_close_waiter_leaves_cached_call_running() -> None:
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    @alru_cache()
+    async def coro() -> str:
+        started.set()
+        await finish.wait()
+        return "done"
+
+    caller = asyncio.create_task(coro())
+    close = None
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        close = asyncio.create_task(coro.cache_close(wait=True))
+        await asyncio.sleep(0)
+        assert coro.cache_parameters()["closed"]
+        close.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await close
+
+        finish.set()
+        assert await asyncio.wait_for(caller, timeout=5) == "done"
+        await coro.cache_close(wait=True)
+        assert coro.cache_parameters()["tasks"] == 0
+    finally:
+        finish.set()
+        if close is not None:
+            await asyncio.gather(close, return_exceptions=True)
+        await asyncio.gather(caller, return_exceptions=True)
+
+
 async def test_cache_close_wait_bound_method(check_lru: Callable[..., None]) -> None:
     class Foo:
         @alru_cache()
