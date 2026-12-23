@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from async_lru import _LRUCacheWrapper, alru_cache
+from async_lru import _CacheItem, _LRUCacheWrapper, alru_cache
 
 
 try:
@@ -364,9 +364,14 @@ def test_internal_task_done_callback_microbenchmark(
 
     iterations = range(1000)
     callback_fn = func._task_done_callback
+    # The callback only acts on an entry that belongs to the task, so install
+    # matching entries and restore the ones a cancelled/failed task removes.
+    cache = func._LRUCacheWrapper__cache  # type: ignore[attr-defined]
+    entries = {i: _CacheItem(task, None, 1) for i in iterations}
 
     @benchmark
     def run() -> None:
+        cache.update(entries)
         for i in iterations:
             callback = partial(callback_fn, i)
             callback(task)
