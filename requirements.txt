@@ -1,5 +1,5 @@
 -e .
 -r requirements-test.txt
 
-coverage==7.17.5
+coverage==7.18.0
 pytest-cov==7.1.0
