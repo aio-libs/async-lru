@@ -211,6 +211,13 @@ class _LRUCacheWrapper(Generic[_R]):
         if not tasks:
             return
 
+        # Closing can be the first operation on a new loop. Detach tasks
+        # owned by the old loop before trying to cancel or await them.
+        loop = asyncio.get_running_loop()
+        if self.__first_loop is not loop:
+            self._check_loop(loop)
+            return
+
         if not wait:
             for task in tasks:
                 self.__pending_tasks[task].cancel_task()
