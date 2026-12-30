@@ -34,6 +34,17 @@ Usage
 
 This package is a port of Python's built-in `functools.lru_cache <https://docs.python.org/3/library/functools.html#functools.lru_cache>`_ function for `asyncio <https://docs.python.org/3/library/asyncio.html>`_. To better handle async behaviour, it also ensures multiple concurrent calls will only result in 1 call to the wrapped function, with all ``await``\s receiving the result of that call when it completes.
 
+The configured ``maxsize`` limits entries retained in the LRU cache.
+In-flight computations are tracked separately, so concurrent calls for the same
+arguments still share work if that key has been evicted from the result cache.
+This also applies with ``maxsize=0``: simultaneous calls are coalesced, while
+completed results are not retained. ``cache_info().currsize`` reports retained
+entries, including pending placeholders, and
+``cache_parameters()["tasks"]`` counts all computations the cache started that
+are still running, including ones whose keys have been evicted, invalidated, or
+cleared. ``cache_close()`` cancels or waits for all of them, except work started
+before an event-loop change, which is no longer tracked.
+
 .. code-block:: python
 
     import asyncio
@@ -101,8 +112,8 @@ The library supports explicit invalidation for specific function call by
 
     func.cache_invalidate(1, arg2=2)
 
-The method returns `True` if corresponding arguments set was cached already, `False`
-otherwise.
+The method returns `True` if the arguments were cached or a running computation
+for them can still be joined by new callers, `False` otherwise.
 
 To check whether a specific set of arguments is present in the cache without
 affecting hit/miss counters or LRU ordering, use `cache_contains()`:

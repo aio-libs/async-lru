@@ -74,6 +74,7 @@ class _LRUCacheWrapper(Generic[_R]):
         "__key",
         "__cache",
         "__pending_tasks",
+        "__evicted",
         "__closed",
         "__hits",
         "__misses",
@@ -140,6 +141,9 @@ class _LRUCacheWrapper(Generic[_R]):
         self.__cache: OrderedDict[Hashable, _CacheItem[_R]] = OrderedDict()
         # Pending calls can outlive their entries after invalidation or eviction.
         self.__pending_tasks: dict[asyncio.Task[_R], _CacheItem[_R]] = {}
+        # Running calls whose entry was evicted, which new callers can still join.
+        # An item is in __cache or here, never both.
+        self.__evicted: dict[Hashable, _CacheItem[_R]] = {}
         self.__closed = False
         self.__hits = 0
         self.__misses = 0
@@ -189,11 +193,10 @@ class _LRUCacheWrapper(Generic[_R]):
             key = _make_key(args, kwargs, self.__typed)
 
         cache_item = self.__cache.pop(key, None)
-        if cache_item is None:
-            return False
-        else:
+        evicted_item = self.__evicted.pop(key, None)
+        if cache_item is not None:
             cache_item.cancel()
-            return True
+        return cache_item is not None or evicted_item is not None
 
     def cache_clear(self) -> None:
         self.__hits = 0
@@ -203,6 +206,7 @@ class _LRUCacheWrapper(Generic[_R]):
             if c.later_call:
                 c.later_call.cancel()
         self.__cache.clear()
+        self.__evicted.clear()
 
     async def cache_close(self, *, wait: bool = False) -> None:
         self.__closed = True
@@ -242,6 +246,11 @@ class _LRUCacheWrapper(Generic[_R]):
 
     def _task_done_callback(self, key: Hashable, task: "asyncio.Task[_R]") -> None:
         self.__pending_tasks.pop(task, None)
+        evicted_item = self.__evicted.get(key)
+        if evicted_item is not None and evicted_item.task is task:
+            del self.__evicted[key]
+            return
+
         cache_item = self.__cache.get(key)
         if cache_item is None or cache_item.task is not task:
             return
@@ -276,7 +285,9 @@ class _LRUCacheWrapper(Generic[_R]):
                 cache_item.cancel()  # Cancel TTL expiration
                 cache_item.cancel_task()  # Cancel the running coroutine once
                 if self.__cache.get(key) is cache_item:
-                    self.__cache.pop(key, None)  # Remove from cache
+                    del self.__cache[key]
+                elif self.__evicted.get(key) is cache_item:
+                    del self.__evicted[key]
             raise
         finally:
             # Each logical waiter decrements waiters on exit (normal or cancelled).
@@ -294,16 +305,32 @@ class _LRUCacheWrapper(Generic[_R]):
         else:
             key = _make_key(fn_args, fn_kwargs, self.__typed)
         cache_item = self.__cache.get(key)
-
         if cache_item is not None:
-            self._cache_hit(key)
             if not cache_item.task.done():
+                self._cache_hit(key)
                 # Each logical waiter increments waiters on entry.
                 cache_item.waiters += 1
                 return await self._shield_and_handle_cancelled_error(cache_item, key)
 
-            # If the task is already done, just return the result.
-            return cache_item.task.result()
+            if not cache_item.task.cancelled():
+                # The task is already done, just return the result.
+                self._cache_hit(key)
+                return cache_item.task.result()
+
+            # Cancelled from outside before the done-callback removed the entry.
+            del self.__cache[key]
+
+        cache_item = self.__evicted.get(key)
+        if cache_item is not None:
+            if not cache_item.task.done():
+                self.__hits += 1
+                cache_item.waiters += 1
+                return await self._shield_and_handle_cancelled_error(cache_item, key)
+            if not cache_item.task.cancelled():
+                # Done, but the done-callback has not removed the entry yet.
+                self.__hits += 1
+                return cache_item.task.result()
+            del self.__evicted[key]
 
         coro = self.__wrapped__(*fn_args, **fn_kwargs)
         task: asyncio.Task[_R] = loop.create_task(coro)
@@ -316,6 +343,8 @@ class _LRUCacheWrapper(Generic[_R]):
         if self.__maxsize is not None and len(self.__cache) > self.__maxsize:
             dropped_key, dropped_cache_item = self.__cache.popitem(last=False)
             dropped_cache_item.cancel()
+            if not dropped_cache_item.task.done():
+                self.__evicted[dropped_key] = dropped_cache_item
 
         self._cache_miss(key)
 
