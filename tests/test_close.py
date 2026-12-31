@@ -354,3 +354,25 @@ async def test_cache_close_from_pending_call(wait: bool) -> None:
     assert not coro.cache_parameters()["closed"]
     await coro.cache_close(wait=wait)
     assert coro.cache_parameters()["closed"]
+
+
+@pytest.mark.parametrize("wait", (False, True))
+async def test_cache_close_from_eager_call(wait: bool) -> None:
+    if sys.version_info < (3, 12):
+        pytest.skip("Eager tasks require Python 3.12+")
+
+    @alru_cache()
+    async def coro() -> int:
+        with pytest.raises(RuntimeError, match="cannot close"):
+            await coro.cache_close(wait=wait)
+        return 42
+
+    loop = asyncio.get_running_loop()
+    previous = loop.get_task_factory()
+    loop.set_task_factory(asyncio.eager_task_factory)
+    try:
+        assert await coro() == 42
+        assert not coro.cache_parameters()["closed"]
+    finally:
+        loop.set_task_factory(previous)
+        await coro.cache_close(wait=wait)

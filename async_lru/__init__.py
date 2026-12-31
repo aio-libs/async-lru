@@ -74,6 +74,7 @@ class _LRUCacheWrapper(Generic[_R]):
         "__key",
         "__cache",
         "__pending_tasks",
+        "__starting_coro",
         "__closed",
         "__hits",
         "__misses",
@@ -140,6 +141,7 @@ class _LRUCacheWrapper(Generic[_R]):
         self.__cache: OrderedDict[Hashable, _CacheItem[_R]] = OrderedDict()
         # Pending calls can outlive their entries after invalidation or eviction.
         self.__pending_tasks: dict[asyncio.Task[_R], _CacheItem[_R]] = {}
+        self.__starting_coro: _Coro[_R] | None = None
         self.__closed = False
         self.__hits = 0
         self.__misses = 0
@@ -207,7 +209,12 @@ class _LRUCacheWrapper(Generic[_R]):
     async def cache_close(self, *, wait: bool = False) -> None:
         # A pending call cannot await its own completion, even if it has
         # already been evicted from the cache.
-        if asyncio.current_task() in self.__pending_tasks:
+        current = asyncio.current_task()
+        if current in self.__pending_tasks or (
+            self.__starting_coro is not None
+            and current is not None
+            and current.get_coro() is self.__starting_coro
+        ):
             raise RuntimeError("A pending cached call cannot close its own cache")
 
         self.__closed = True
@@ -322,7 +329,14 @@ class _LRUCacheWrapper(Generic[_R]):
             self.__cache.pop(key)
 
         coro = self.__wrapped__(*fn_args, **fn_kwargs)
-        task: asyncio.Task[_R] = loop.create_task(coro)
+        # An eager task can call cache_close before create_task returns.
+        # Restore the previous marker for nested eager calls.
+        previous = self.__starting_coro
+        self.__starting_coro = coro
+        try:
+            task: asyncio.Task[_R] = loop.create_task(coro)
+        finally:
+            self.__starting_coro = previous
         cache_item = _CacheItem(task, None, 1)
         self.__pending_tasks[task] = cache_item
         task.add_done_callback(partial(self._task_done_callback, key))
