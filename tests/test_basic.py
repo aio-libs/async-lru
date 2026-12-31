@@ -194,6 +194,7 @@ async def test_alru_cache_expiration_parameters(
     async def coro() -> None:
         pass
 
+    await coro()
     parameters = coro.cache_parameters()
     assert parameters["ttl"] == ttl
     assert parameters["jitter"] == jitter
