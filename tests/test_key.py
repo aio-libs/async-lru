@@ -143,3 +143,28 @@ async def test_key_with_maxsize(check_lru: Callable[..., None]) -> None:
     # The first entry was evicted; same query recomputes.
     assert await query_db("conn2", "SELECT 1") == "conn2=SELECT 1"
     check_lru(query_db, hits=0, misses=3, cache=1, tasks=0, maxsize=1)
+
+
+async def test_recursion_with_shared_key(check_lru: Callable[..., None]) -> None:
+    @alru_cache(key=lambda name, fallback: name)
+    async def load(name: str, fallback: bool) -> str:
+        if fallback:
+            async with asyncio.timeout(1):
+                return await load(name, False)
+        return name
+
+    with pytest.raises(RuntimeError, match="await itself"):
+        await load("item", True)
+    check_lru(load, hits=0, misses=1, cache=0, tasks=0)
+    assert await load("item", False) == "item"
+    check_lru(load, hits=0, misses=2, cache=1, tasks=0)
+
+
+async def test_recursion_with_distinct_keys(check_lru: Callable[..., None]) -> None:
+    @alru_cache()
+    async def total(n: int) -> int:
+        return n + await total(n - 1) if n else 0
+
+    assert await total(3) == 6
+    assert await total(2) == 3
+    check_lru(total, hits=1, misses=4, cache=4, tasks=0)

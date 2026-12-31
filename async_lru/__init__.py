@@ -304,6 +304,9 @@ class _LRUCacheWrapper(Generic[_R]):
 
         if cache_item is not None:
             if not cache_item.task.done():
+                # shield() hides self-await from asyncio's normal check.
+                if cache_item.task is asyncio.current_task(loop):
+                    raise RuntimeError("A cached task cannot await itself")
                 self._cache_hit(key)
                 # Each logical waiter increments waiters on entry.
                 cache_item.waiters += 1
