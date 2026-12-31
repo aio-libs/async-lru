@@ -338,3 +338,19 @@ def test_cache_close_is_first_operation_on_new_loop(wait: bool) -> None:
         new_loop.close()
 
     assert caller.result() == 42
+
+
+@pytest.mark.parametrize("wait", (False, True))
+async def test_cache_close_from_pending_call(wait: bool) -> None:
+    @alru_cache()
+    async def coro() -> int:
+        # Invalidation removes the entry but leaves this task pending.
+        assert coro.cache_invalidate()
+        with pytest.raises(RuntimeError, match="cannot close"):
+            await coro.cache_close(wait=wait)
+        return 42
+
+    assert await coro() == 42
+    assert not coro.cache_parameters()["closed"]
+    await coro.cache_close(wait=wait)
+    assert coro.cache_parameters()["closed"]

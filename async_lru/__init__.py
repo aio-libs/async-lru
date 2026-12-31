@@ -205,6 +205,11 @@ class _LRUCacheWrapper(Generic[_R]):
         self.__cache.clear()
 
     async def cache_close(self, *, wait: bool = False) -> None:
+        # A pending call cannot await its own completion, even if it has
+        # already been evicted from the cache.
+        if asyncio.current_task() in self.__pending_tasks:
+            raise RuntimeError("A pending cached call cannot close its own cache")
+
         self.__closed = True
 
         tasks = self.__tasks
