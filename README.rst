@@ -159,6 +159,13 @@ If it is later called from a different event loop, it clears its entries and hit
 statistics, rebinds to the new loop, and emits ``AlruCacheLoopResetWarning`` once per
 instance.
 
+To cancel pending calls with ``cache_close()`` or let them finish with
+``cache_close(wait=True)``, close the cache on the loop that started them.
+Closing from another loop while calls are pending triggers the same loop
+reset. In both modes the cache closes and detaches those calls without
+cancelling or awaiting them. Their original loop remains responsible for
+running them and their cleanup.
+
 Applications that use a single event loop never see this. Test suites that run each test
 in a new loop can silence the warning:
 

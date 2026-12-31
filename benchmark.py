@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from async_lru import _LRUCacheWrapper, alru_cache
+from async_lru import _CacheItem, _LRUCacheWrapper, alru_cache
 
 
 try:
@@ -45,6 +45,12 @@ def run_loop(loop):
     return run_the_loop
 
 
+# Long enough for entries not to expire while a benchmark runs: CodSpeed runs
+# the code in a CPU simulator, where 10 ms pass within a single round.
+TTL = 3600
+SHORT_TTL = 0.01
+
+
 # Bounded cache (LRU)
 async def _cached_func(x):
     return x
@@ -58,8 +64,8 @@ async def _cached_func_ttl(x):
     return x
 
 
-def create_cached_func_ttl():
-    return alru_cache(maxsize=16, ttl=0.01)(_cached_func_ttl)
+def create_cached_func_ttl(ttl=TTL):
+    return alru_cache(maxsize=16, ttl=ttl)(_cached_func_ttl)
 
 
 # Unbounded cache (no maxsize)
@@ -75,8 +81,8 @@ async def _cached_func_unbounded_ttl(x):
     return x
 
 
-def create_cached_func_unbounded_ttl():
-    return alru_cache(ttl=0.01)(_cached_func_unbounded_ttl)
+def create_cached_func_unbounded_ttl(ttl=TTL):
+    return alru_cache(ttl=ttl)(_cached_func_unbounded_ttl)
 
 
 def create_cached_meth():
@@ -88,9 +94,9 @@ def create_cached_meth():
     return MethodsInstance().cached_meth
 
 
-def create_cached_meth_ttl():
+def create_cached_meth_ttl(ttl=TTL):
     class MethodsInstance:
-        @alru_cache(maxsize=16, ttl=0.01)
+        @alru_cache(maxsize=16, ttl=ttl)
         async def cached_meth_ttl(self, x):
             return x
 
@@ -106,9 +112,9 @@ def create_cached_meth_unbounded():
     return MethodsInstance().cached_meth_unbounded
 
 
-def create_cached_meth_unbounded_ttl():
+def create_cached_meth_unbounded_ttl(ttl=TTL):
     class MethodsInstance:
-        @alru_cache(ttl=0.01)
+        @alru_cache(ttl=ttl)
         async def cached_meth_unbounded_ttl(self, x):
             return x
 
@@ -202,11 +208,11 @@ def test_cache_clear_benchmark(
 def test_cache_ttl_expiry_benchmark(
     benchmark: BenchmarkFixture,
     run_loop: Callable[..., Any],
-    factory: Callable[[], _LRUCacheWrapper[Any]],
+    factory: Callable[[float], _LRUCacheWrapper[Any]],
 ) -> None:
-    func_ttl = factory()
+    func_ttl = factory(SHORT_TTL)
     run_loop(func_ttl, 99)
-    run_loop(asyncio.sleep, 0.02)
+    run_loop(asyncio.sleep, 2 * SHORT_TTL)
 
     benchmark(run_loop, func_ttl, 99)
 
@@ -364,9 +370,14 @@ def test_internal_task_done_callback_microbenchmark(
 
     iterations = range(1000)
     callback_fn = func._task_done_callback
+    # The callback only acts on an entry that belongs to the task, so install
+    # matching entries and restore the ones a cancelled/failed task removes.
+    cache = func._LRUCacheWrapper__cache  # type: ignore[attr-defined]
+    entries = {i: _CacheItem(task, None, 1) for i in iterations}
 
     @benchmark
     def run() -> None:
+        cache.update(entries)
         for i in iterations:
             callback = partial(callback_fn, i)
             callback(task)

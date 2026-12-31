@@ -8,6 +8,32 @@ import pytest
 from async_lru import alru_cache
 
 
+@pytest.mark.parametrize("failure", [RuntimeError, asyncio.CancelledError])
+async def test_retry_before_done_callback(
+    failure: type[BaseException], check_lru: Callable[..., None]
+) -> None:
+    ready = asyncio.Event()
+
+    @alru_cache()
+    async def fetch() -> int:
+        if not ready.is_set():
+            # Wake the retry before the task's done callback is queued.
+            ready.set()
+            raise failure()
+        return 42
+
+    first = asyncio.create_task(fetch())
+    await ready.wait()
+    try:
+        assert await fetch() == 42
+    finally:
+        with pytest.raises(failure):
+            await first
+
+    assert await fetch() == 42
+    check_lru(fetch, hits=1, misses=2, cache=1, tasks=0)
+
+
 async def test_alru_exception(check_lru: Callable[..., None]) -> None:
     @alru_cache()
     async def coro(val: int) -> None:

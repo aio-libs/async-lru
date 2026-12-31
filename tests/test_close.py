@@ -304,3 +304,37 @@ def test_cache_close_after_loop_reset_with_pending_task() -> None:
         old_loop.run_until_complete(caller)
         old_loop.close()
         new_loop.close()
+
+
+@pytest.mark.parametrize("wait", (False, True))
+def test_cache_close_is_first_operation_on_new_loop(wait: bool) -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    @alru_cache()
+    async def coro() -> int:
+        started.set()
+        await release.wait()
+        return 42
+
+    old_loop = asyncio.new_event_loop()
+    new_loop = asyncio.new_event_loop()
+    caller = old_loop.create_task(coro())
+    try:
+        old_loop.run_until_complete(asyncio.wait_for(started.wait(), timeout=5))
+        assert coro.cache_parameters()["tasks"] == 1
+
+        with pytest.warns(AlruCacheLoopResetWarning):
+            new_loop.run_until_complete(coro.cache_close(wait=wait))
+
+        assert coro.cache_parameters()["closed"]
+        assert coro.cache_parameters()["tasks"] == 0
+        assert not coro.cache_contains()
+        assert not caller.done()
+    finally:
+        release.set()
+        old_loop.run_until_complete(asyncio.wait({caller}, timeout=5))
+        old_loop.close()
+        new_loop.close()
+
+    assert caller.result() == 42
